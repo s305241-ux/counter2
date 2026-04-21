@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>希望の対話カウンター</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@700;800&display=swap');
+        
+        body {
+            font-family: 'M PLUS Rounded 1c', sans-serif;
+            background-color: #FFF9E6;
+            margin: 0;
+            padding: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+        }
+
+        .pop-card {
+            background: white;
+            border: 4px solid #FFD700;
+            box-shadow: 8px 8px 0px #FFD700;
+            border-radius: 24px;
+            width: 90%;
+            max-width: 400px;
+        }
+
+        .btn-push {
+            transition: all 0.1s ease;
+            box-shadow: 0 6px 0 #d97706;
+            cursor: pointer;
+            touch-action: manipulation;
+        }
+
+        .btn-push:active:not(:disabled) {
+            transform: translateY(4px);
+            box-shadow: 0 2px 0 #d97706;
+        }
+
+        .btn-push:disabled {
+            opacity: 0.6;
+            cursor: wait;
+            box-shadow: none;
+            transform: translateY(4px);
+        }
+
+        .modal-overlay {
+            background: rgba(0,0,0,0.8);
+            backdrop-filter: blur(4px);
+            display: none;
+            position: fixed;
+            top: 0; left: 0; right: 0; bottom: 0;
+            z-index: 9999;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .modal-overlay.active {
+            display: flex;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="pop-card p-6 text-center m-4">
+        <h1 class="text-2xl font-extrabold text-orange-600 mb-2 leading-tight">
+            小倉喜多常勝区<br>
+            <span class="text-5xl text-orange-600 block my-2">対話</span>
+            <span class="text-2xl text-yellow-500">カウンター</span>
+        </h1>
+        
+        <div class="bg-yellow-50 rounded-2xl py-8 my-6 border-2 border-dashed border-yellow-300">
+            <p class="text-sm font-bold text-gray-500 mb-1">現在の対話総数</p>
+            <div id="total-count" class="text-7xl font-black text-orange-500">0</div>
+            <p id="status-text" class="text-xs text-gray-400 mt-2">接続中...</p>
+        </div>
+
+        <div class="space-y-4">
+            <div class="text-left">
+                <label class="block text-sm font-bold text-gray-600 ml-1 mb-1">今日の対話人数</label>
+                <input type="number" id="input-count" min="1" value="1"
+                    class="w-full text-3xl text-center border-4 border-yellow-400 rounded-xl py-3 outline-none">
+            </div>
+            
+            <button id="add-btn" disabled class="w-full bg-orange-500 hover:bg-orange-600 text-white text-2xl font-bold py-5 rounded-2xl btn-push">
+                対話できた！
+            </button>
+        </div>
+
+        <div id="toast" class="hidden fixed top-5 left-1/2 -translate-x-1/2 bg-green-600 text-white px-8 py-3 rounded-full shadow-2xl font-bold z-[10000]">
+            更新しました！
+        </div>
+
+        <div class="mt-8 pt-4 border-t-2 border-gray-100">
+            <div id="admin-trigger" class="text-gray-300 cursor-pointer p-2 text-sm">
+                <i class="fas fa-lock"></i> 管理者設定
+            </div>
+            <div id="admin-panel" class="hidden mt-4 bg-red-50 p-4 rounded-xl border border-red-200">
+                <button id="reset-btn" class="w-full bg-red-500 text-white text-sm font-bold py-3 rounded-lg">
+                    カウントをリセットする
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <div id="admin-modal" class="modal-overlay">
+        <div class="bg-white rounded-3xl p-6 w-80 shadow-2xl border-4 border-yellow-400">
+            <h3 class="text-lg font-bold text-gray-700 mb-4 text-center">パスコードを入力</h3>
+            <input type="password" id="pass-input" placeholder="****" 
+                class="w-full text-center text-3xl border-2 border-gray-300 rounded-xl py-2 mb-6">
+            <div class="flex gap-3">
+                <button id="modal-cancel" class="flex-1 py-3 font-bold text-gray-400 bg-gray-100 rounded-xl">戻る</button>
+                <button id="modal-submit" class="flex-1 py-3 font-bold text-white bg-yellow-500 rounded-xl">確認</button>
+            </div>
+        </div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, onSnapshot, setDoc, increment } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Firebase Config (手動で環境変数から読み込むための安全な処理)
+        const getConfig = () => {
+            if (typeof __firebase_config !== 'undefined') {
+                return JSON.parse(__firebase_config);
+            }
+            // 万が一環境変数が取れない場合のダミー（基本はここには来ないはずです）
+            return null;
+        };
+
+        const initApp = async () => {
+            const config = getConfig();
+            if (!config) {
+                document.getElementById('status-text').innerText = "設定エラー。環境を確認してください。";
+                return;
+            }
+
+            const appId = typeof __app_id !== 'undefined' ? __app_id : 'hope-counter-app';
+            const app = initializeApp(config);
+            const auth = getAuth(app);
+            const db = getFirestore(app);
+            const statsDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'counters', 'stats');
+
+            const elTotal = document.getElementById('total-count');
+            const elStatus = document.getElementById('status-text');
+            const elAddBtn = document.getElementById('add-btn');
+            const elInput = document.getElementById('input-count');
+            const elAdminTrigger = document.getElementById('admin-trigger');
+            const elAdminModal = document.getElementById('admin-modal');
+            const elAdminPanel = document.getElementById('admin-panel');
+            const elPassInput = document.getElementById('pass-input');
+            const elResetBtn = document.getElementById('reset-btn');
+            const elToast = document.getElementById('toast');
+
+            // 1. Auth
+            onAuthStateChanged(auth, (user) => {
+                if (user) {
+                    elStatus.innerText = "最新の状態です";
+                    elAddBtn.disabled = false;
+                    
+                    // 2. Real-time data sync
+                    onSnapshot(statsDocRef, (snap) => {
+                        if (snap.exists()) {
+                            elTotal.innerText = snap.data().count || 0;
+                        } else {
+                            setDoc(statsDocRef, { count: 0 });
+                        }
+                    });
+                }
+            });
+
+            try {
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+            } catch (err) {
+                elStatus.innerText = "認証エラー";
+            }
+
+            // 3. UI Handlers
+            elAddBtn.onclick = async () => {
+                const val = parseInt(elInput.value);
+                if (isNaN(val) || val <= 0) return;
+
+                elAddBtn.disabled = true;
+                elStatus.innerText = "送信中...";
+
+                try {
+                    await setDoc(statsDocRef, { count: increment(val) }, { merge: true });
+                    elInput.value = 1;
+                    elToast.classList.remove('hidden');
+                    setTimeout(() => elToast.classList.add('hidden'), 2000);
+                } catch (err) {
+                    alert("通信エラーが発生しました。");
+                } finally {
+                    elAddBtn.disabled = false;
+                    elStatus.innerText = "最新の状態です";
+                }
+            };
+
+            elAdminTrigger.onclick = () => elAdminModal.classList.add('active');
+            document.getElementById('modal-cancel').onclick = () => elAdminModal.classList.remove('active');
+            
+            const verify = () => {
+                if (elPassInput.value === "0523") {
+                    elAdminPanel.classList.remove('hidden');
+                    elAdminModal.classList.remove('active');
+                    elAdminTrigger.classList.add('hidden');
+                } else {
+                    alert("間違い");
+                    elPassInput.value = "";
+                }
+            };
+            document.getElementById('modal-submit').onclick = verify;
+
+            elResetBtn.onclick = async () => {
+                if (!confirm("リセットしますか？")) return;
+                try {
+                    await setDoc(statsDocRef, { count: 0 });
+                    alert("リセット完了");
+                } catch (e) {
+                    alert("リセット失敗");
+                }
+            };
+        };
+
+        initApp();
+    </script>
+</body>
+</html>
